@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+import sys
+import subprocess
+import tempfile
+from pathlib import Path
+from PIL import Image
+
+W, H = 480, 320
+
+def convert(img):
+    img = img.convert('L').point(lambda p: 0 if p < 128 else 255, '1')
+    header = (
+        'SIZE 60 mm, 40 mm\r\n'
+        'GAP 3 mm, 0 mm\r\n'
+        'DIRECTION 0,0\r\n'
+        'REFERENCE 0,0\r\n'
+        'OFFSET 0 mm\r\n'
+        'CLS\r\n'
+        f'BITMAP 0,0,{W//8},{H},1,'
+    ).encode('ascii')
+    data = img.tobytes()
+    assert len(data) == W * H // 8
+    return header + data + b'\r\nPRINT 1,1\r\n'
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        source = tmp / 'input.pdf'
+        if len(sys.argv) > 6:
+            source.write_bytes(Path(sys.argv[6]).read_bytes())
+        else:
+            source.write_bytes(sys.stdin.buffer.read())
+        subprocess.run([
+            '/usr/bin/gs', '-q', '-dSAFER', '-dBATCH', '-dNOPAUSE',
+            '-dFIXEDMEDIA', '-dPDFFitPage', '-dAutoRotatePages=/None',
+            '-sDEVICE=pnggray', '-r203.2', '-g480x320',
+            f'-sOutputFile={tmp}/page-%06d.png', str(source)
+        ], check=True, stdout=sys.stderr)
+        pages = sorted(tmp.glob('page-*.png'))
+        if not pages:
+            raise RuntimeError('No rendered pages')
+        copies = max(1, int(sys.argv[4]))
+        for _ in range(copies):
+            for page in pages:
+                with Image.open(page) as img:
+                    if img.size != (W,H):
+                        raise RuntimeError(f'Unexpected size: {img.size}')
+                    sys.stdout.buffer.write(convert(img))
+        sys.stdout.buffer.flush()
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as e:
+        print(f'ERROR: {e}', file=sys.stderr)
+        sys.exit(1)
